@@ -1,0 +1,144 @@
+services:
+  # PostgreSQL for Event Service
+  event-db:
+    image: postgres:15-alpine
+    container_name: event-db
+    environment:
+      POSTGRES_USER: eventuser
+      POSTGRES_PASSWORD: eventpass
+      POSTGRES_DB: events_db
+    volumes:
+      - event-db-data:/var/lib/postgresql/data
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eventuser -d events_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # PostgreSQL for Ticketing Service
+  ticket-db:
+    image: postgres:15-alpine
+    container_name: ticket-db
+    environment:
+      POSTGRES_USER: ticketuser
+      POSTGRES_PASSWORD: ticketpass
+      POSTGRES_DB: tickets_db
+    volumes:
+      - ticket-db-data:/var/lib/postgresql/data
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ticketuser -d tickets_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # RabbitMQ for async messaging
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "15672:15672"
+      - "5672:5672"
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Event Service
+  event-service:
+    build:
+      context: ./event-service
+      dockerfile: Dockerfile
+    container_name: event-service
+    ports:
+      - "5001:5001"
+    environment:
+      FLASK_APP: app
+      FLASK_ENV: production
+      DATABASE_URL: postgresql://eventuser:eventpass@event-db:5432/events_db
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      JWT_SECRET: ${JWT_SECRET:-supersecretkey123}
+    depends_on:
+      event-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # Ticketing Service
+  ticketing-service:
+    build:
+      context: ./ticketing-service
+      dockerfile: Dockerfile
+    container_name: ticketing-service
+    ports:
+      - "5002:5002"
+    environment:
+      FLASK_APP: app
+      FLASK_ENV: production
+      DATABASE_URL: postgresql://ticketuser:ticketpass@ticket-db:5432/tickets_db
+      EVENT_SERVICE_URL: http://event-service:5001
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      JWT_SECRET: ${JWT_SECRET:-supersecretkey123}
+    depends_on:
+      ticket-db:
+        condition: service_healthy
+      event-service:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - event-service
+      - ticketing-service
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # Database Seeding (runs once)
+  seed:
+    build:
+      context: .
+      dockerfile: seed/Dockerfile
+    container_name: seed
+    environment:
+      DATABASE_URL: postgresql://eventuser:eventpass@event-db:5432/events_db
+      FLASK_APP: app
+    depends_on:
+      event-db:
+        condition: service_healthy
+      event-service:
+        condition: service_started
+    networks:
+      - app-network
+    restart: "no"
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  event-db-data:
+  ticket-db-data:

@@ -1,0 +1,17 @@
+{
+    "venvPath": ".",
+    "extraPaths": [
+        "event-service",
+        "ticketing-service"
+    ],
+    "executionEnvironments": [
+        {
+            "root": "event-service",
+            "venv": "event-service/.venv"
+        },
+        {
+            "root": "ticketing-service",
+            "venv": "ticketing-service/.venv"
+        }
+    ]
+}
